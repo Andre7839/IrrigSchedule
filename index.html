@@ -1,0 +1,1335 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Irrigation Scheduler — ET₀-based</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
+<style>
+:root {
+  --bg: #F4F1EB;
+  --bg2: #EDEAD2;
+  --card: #FFFEF9;
+  --border: #D4C9A8;
+  --border2: #C4B890;
+  --text: #1A1712;
+  --text2: #5C5442;
+  --text3: #8C7E62;
+  --accent: #2D6A4F;
+  --accent2: #40916C;
+  --accent-light: #D8F3DC;
+  --warn: #9C6B0F;
+  --warn-light: #FFF3CD;
+  --danger: #9B2335;
+  --danger-light: #FDECEA;
+  --info: #1B4F72;
+  --info-light: #D6EAF8;
+  --water: #1565C0;
+  --water-light: #BBDEFB;
+  --radius: 6px;
+  --radius-lg: 10px;
+  --shadow: 0 1px 3px rgba(0,0,0,0.08), 0 0 0 0.5px rgba(0,0,0,0.05);
+  --shadow-sm: 0 1px 2px rgba(0,0,0,0.06);
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+  font-family: 'Georgia', 'Times New Roman', serif;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.5;
+  min-height: 100vh;
+}
+/* Layout */
+.shell { max-width: 1100px; margin: 0 auto; padding: 20px 16px 40px; }
+.topbar {
+  display: flex; align-items: flex-start; justify-content: space-between;
+  margin-bottom: 18px; gap: 12px; flex-wrap: wrap;
+}
+.topbar-left h1 {
+  font-size: 22px; font-weight: 700; letter-spacing: -0.3px;
+  color: var(--text); font-family: 'Georgia', serif;
+}
+.topbar-left p { font-size: 12px; color: var(--text3); margin-top: 2px; font-family: sans-serif; }
+.unit-toggle {
+  display: flex; border: 1px solid var(--border); border-radius: var(--radius);
+  overflow: hidden; box-shadow: var(--shadow-sm); background: var(--card);
+}
+.ut {
+  padding: 6px 16px; font-size: 12px; font-weight: 600; border: none;
+  background: transparent; cursor: pointer; color: var(--text2);
+  font-family: sans-serif; letter-spacing: 0.5px; text-transform: uppercase;
+}
+.ut.active { background: var(--accent); color: #fff; }
+
+/* Tabs */
+.tabs {
+  display: flex; border-bottom: 1.5px solid var(--border2);
+  margin-bottom: 18px; gap: 0; overflow-x: auto;
+}
+.tab {
+  padding: 9px 18px; font-size: 13px; font-weight: 500; border: none;
+  background: transparent; cursor: pointer; color: var(--text2);
+  border-bottom: 2.5px solid transparent; margin-bottom: -1.5px;
+  white-space: nowrap; font-family: sans-serif; transition: color 0.15s;
+}
+.tab:hover { color: var(--accent); }
+.tab.active { color: var(--accent); border-bottom-color: var(--accent); font-weight: 700; }
+.panel { display: none; }
+.panel.active { display: block; }
+
+/* Grid helpers */
+.g2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px; }
+.g3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; margin-bottom: 12px; }
+.g4 { display: grid; grid-template-columns: 1fr 1fr 1fr 1fr; gap: 10px; margin-bottom: 14px; }
+.two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+
+/* Cards */
+.card {
+  background: var(--card); border: 1px solid var(--border);
+  border-radius: var(--radius-lg); padding: 14px 16px; margin-bottom: 14px;
+  box-shadow: var(--shadow);
+}
+.card-title {
+  font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 1px;
+  color: var(--text3); margin-bottom: 12px; padding-bottom: 8px;
+  border-bottom: 1px solid var(--border); font-family: sans-serif;
+}
+.metric-cell {
+  background: var(--bg2); border-radius: var(--radius); padding: 10px 12px;
+  border: 1px solid var(--border);
+}
+.mc-label { font-size: 11px; color: var(--text3); margin-bottom: 2px; font-family: sans-serif; }
+.mc-val { font-size: 20px; font-weight: 700; color: var(--text); line-height: 1.2; font-family: 'Georgia', serif; }
+.mc-unit { font-size: 12px; font-weight: 400; color: var(--text2); }
+.mc-sub { font-size: 10px; color: var(--text3); margin-top: 2px; font-family: sans-serif; }
+
+/* Form */
+.fg { margin-bottom: 10px; }
+.fl { font-size: 12px; color: var(--text2); margin-bottom: 3px; display: block; font-family: sans-serif; }
+select, input[type=number] {
+  font-size: 13px; padding: 6px 10px; border-radius: var(--radius);
+  border: 1px solid var(--border); background: var(--card);
+  color: var(--text); width: 100%; font-family: sans-serif;
+  transition: border-color 0.15s;
+}
+select:focus, input[type=number]:focus {
+  outline: none; border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(45,106,79,0.12);
+}
+
+/* Alerts */
+.alert {
+  border-radius: var(--radius); padding: 9px 12px; font-size: 12px;
+  margin-bottom: 10px; font-family: sans-serif; display: flex; gap: 8px; align-items: flex-start;
+}
+.alert-g { background: var(--accent-light); color: var(--accent); border: 1px solid #74C69D; }
+.alert-a { background: var(--warn-light); color: var(--warn); border: 1px solid #F0B429; }
+.alert-b { background: var(--info-light); color: var(--info); border: 1px solid #5DADE2; }
+.alert-r { background: var(--danger-light); color: var(--danger); border: 1px solid #E57373; }
+
+/* Table */
+.tbl { width: 100%; border-collapse: collapse; font-size: 12px; font-family: sans-serif; }
+.tbl th {
+  text-align: left; padding: 6px 8px; font-size: 11px; font-weight: 600;
+  color: var(--text3); border-bottom: 1px solid var(--border);
+  background: var(--bg2); text-transform: uppercase; letter-spacing: 0.5px;
+}
+.tbl td { padding: 7px 8px; border-bottom: 1px solid var(--border); color: var(--text); }
+.tbl tr:last-child td { border-bottom: none; }
+.tbl tbody tr:hover td { background: var(--bg2); }
+
+/* Badge */
+.badge {
+  display: inline-block; font-size: 10px; padding: 2px 7px;
+  border-radius: 99px; font-weight: 600; font-family: sans-serif;
+}
+.badge-g { background: var(--accent-light); color: var(--accent); }
+.badge-a { background: var(--warn-light); color: var(--warn); }
+.badge-r { background: var(--danger-light); color: var(--danger); }
+.badge-b { background: var(--water-light); color: var(--water); }
+.badge-n { background: var(--bg2); color: var(--text3); border: 1px solid var(--border); }
+
+/* Kc box */
+.kc-box {
+  background: var(--bg2); border: 1px solid var(--border);
+  border-radius: var(--radius); padding: 10px 12px; margin-bottom: 0;
+}
+.kc-row { display: flex; justify-content: space-between; align-items: center; font-size: 13px; margin-bottom: 4px; font-family: sans-serif; }
+.kc-row:last-child { margin-bottom: 0; }
+
+/* Range */
+.rng-row { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+.rng-lbl { font-size: 12px; color: var(--text2); width: 140px; flex-shrink: 0; font-family: sans-serif; }
+.rng-val { font-size: 12px; font-weight: 700; color: var(--text); min-width: 50px; text-align: right; font-family: sans-serif; }
+input[type=range] {
+  flex: 1; accent-color: var(--accent); padding: 0; height: 4px;
+}
+
+/* Divider */
+.div { height: 1px; background: var(--border); margin: 10px 0; }
+
+/* Schedule inputs */
+.sched-inp {
+  width: 56px; font-size: 12px; padding: 3px 5px;
+  border-radius: var(--radius); border: 1px solid var(--border);
+  background: var(--card); color: var(--text); text-align: center;
+  font-family: sans-serif;
+}
+.recalc-btn {
+  padding: 7px 18px; font-size: 12px; font-weight: 700; border-radius: var(--radius);
+  border: none; background: var(--accent); color: #fff; cursor: pointer;
+  font-family: sans-serif; letter-spacing: 0.4px; text-transform: uppercase;
+  transition: background 0.15s; box-shadow: var(--shadow-sm);
+}
+.recalc-btn:hover { background: var(--accent2); }
+
+/* Mgmt row */
+.mgmt-row {
+  display: flex; align-items: center; gap: 12px; padding: 9px 0;
+  border-bottom: 1px solid var(--border);
+}
+.mgmt-row:last-child { border-bottom: none; }
+.mgmt-lbl { flex: 1; }
+.mgmt-title { font-size: 13px; color: var(--text); font-family: sans-serif; }
+.mgmt-sub { font-size: 11px; color: var(--text3); margin-top: 1px; font-family: sans-serif; }
+.mgmt-inp { width: 88px; font-family: sans-serif; }
+.unit-lbl { font-size: 12px; color: var(--text2); white-space: nowrap; font-family: sans-serif; min-width: 32px; }
+
+/* Big ET0 display */
+.et0-hero {
+  display: flex; align-items: baseline; gap: 6px; margin-bottom: 4px;
+}
+.et0-num { font-size: 42px; font-weight: 700; color: var(--accent); line-height: 1; font-family: 'Georgia', serif; }
+.et0-lbl { font-size: 16px; color: var(--text2); font-family: sans-serif; }
+.et0-src { font-size: 11px; color: var(--text3); margin-bottom: 14px; font-family: sans-serif; }
+
+/* Legend dots */
+.leg { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 10px; font-size: 11px; color: var(--text2); font-family: sans-serif; }
+.leg-item { display: flex; align-items: center; gap: 5px; }
+.leg-dot { width: 10px; height: 10px; border-radius: 2px; }
+.leg-line { width: 20px; height: 0; border-top: 2.5px solid; display: inline-block; }
+</style>
+</head>
+<body>
+<div class="shell">
+  <div class="topbar">
+    <div class="topbar-left">
+      <h1>Irrigation Scheduler</h1>
+      <p>FAO-56 ET₀ · Canopy-adjusted Kc · Soil water balance · MAD management</p>
+    </div>
+    <div class="unit-toggle">
+      <button class="ut active" id="ut-m" onclick="setUnits('metric')">Metric</button>
+      <button class="ut" id="ut-i" onclick="setUnits('imperial')">Imperial</button>
+    </div>
+  </div>
+
+  <div class="tabs" id="main-tabs">
+    <button class="tab active" data-tab="calc">Calculator</button>
+    <button class="tab" data-tab="soil">Soil &amp; Water</button>
+    <button class="tab" data-tab="mgmt">Management</button>
+    <button class="tab" data-tab="sched">Schedule</button>
+    <button class="tab" data-tab="crops">Crop Library</button>
+  </div>
+
+  <!-- ═══════════ CALCULATOR ═══════════ -->
+  <div id="tab-calc" class="panel active">
+    <div class="two-col">
+      <div>
+        <div class="card">
+          <div class="card-title">Climate Inputs</div>
+          <div class="fg">
+            <label class="fl">ET₀ method</label>
+            <select id="et-method">
+              <option value="pm">Penman-Monteith (FAO-56)</option>
+              <option value="hg">Hargreaves-Samani</option>
+              <option value="manual">Manual entry</option>
+            </select>
+          </div>
+
+          <!-- Temperature — always shown for PM and HG -->
+          <div id="temp-fields">
+            <div class="g2">
+              <div class="fg"><label class="fl" id="lbl-tmax">Max temp (°C)</label><input type="number" id="tmax" value="32"></div>
+              <div class="fg"><label class="fl" id="lbl-tmin">Min temp (°C)</label><input type="number" id="tmin" value="18"></div>
+            </div>
+          </div>
+
+          <!-- PM-only: wind, humidity, radiation, elevation, latitude, DOY -->
+          <div id="pm-extra">
+            <div class="g2">
+              <div class="fg"><label class="fl" id="lbl-wind">Wind speed (m/s)</label><input type="number" id="wind" value="2.5" step="0.1"></div>
+              <div class="fg"><label class="fl">Rel. humidity (%)</label><input type="number" id="rh" value="55"></div>
+            </div>
+            <div class="g2">
+              <div class="fg"><label class="fl">Solar radiation (W/m²)</label><input type="number" id="solar" value="254" step="1"></div>
+              <div class="fg"><label class="fl" id="lbl-elev">Elevation <span id="elev-unit">(m)</span></label><input type="number" id="elev" value="100"></div>
+            </div>
+          </div>
+
+          <!-- Lat/DOY shown for PM and HG (needed for Ra) -->
+          <div id="latdoy-fields">
+            <div class="g2">
+              <div class="fg"><label class="fl">Latitude (° — negative = S)</label><input type="number" id="lat" value="35" step="0.1" min="-90" max="90"></div>
+              <div class="fg"><label class="fl">Day of year (1–365)</label><input type="number" id="doy" value="180" min="1" max="365"></div>
+            </div>
+          </div>
+
+          <!-- Manual -->
+          <div id="manual-fields" style="display:none">
+            <div class="fg"><label class="fl" id="lbl-et0m">Reference ET₀ (mm/day)</label><input type="number" id="et0-manual" value="5.0" step="0.1"></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">Crop &amp; Canopy</div>
+          <div class="g2">
+            <div class="fg">
+              <label class="fl">Crop type</label>
+              <select id="crop-sel">
+                <optgroup label="Cereals"><option value="maize">Maize (field corn)</option><option value="maize_sweet">Maize (sweet corn)</option><option value="wheat">Wheat (spring)</option><option value="wheat_winter">Wheat (winter)</option><option value="barley">Barley</option><option value="oats">Oats</option><option value="sorghum">Sorghum (grain)</option><option value="millet">Millet</option><option value="rice">Rice (paddy)</option></optgroup>
+                <optgroup label="Legumes"><option value="soybean">Soybean</option><option value="bean_green">Beans (green)</option><option value="bean_dry">Beans (dry)</option><option value="pea">Peas</option><option value="lentil">Lentil</option><option value="groundnut">Groundnut (peanut)</option><option value="chickpea">Chickpea</option></optgroup>
+                <optgroup label="Vegetables"><option value="tomato">Tomato</option><option value="potato">Potato</option><option value="sweet_potato">Sweet potato</option><option value="onion">Onion (dry)</option><option value="cabbage">Cabbage</option><option value="carrot">Carrot</option><option value="lettuce">Lettuce</option><option value="pepper">Sweet pepper</option><option value="cucumber">Cucumber</option><option value="watermelon">Watermelon</option><option value="sugar_beet">Sugar beet</option></optgroup>
+                <optgroup label="Industrial / Fibre"><option value="cotton">Cotton</option><option value="sunflower">Sunflower</option><option value="sugarcane">Sugarcane</option><option value="canola">Rapeseed / Canola</option><option value="flax">Flax</option></optgroup>
+                <optgroup label="Forages"><option value="alfalfa">Alfalfa hay</option><option value="bermuda">Bermuda hay</option><option value="grass_cool">Turf / Pasture (cool)</option></optgroup>
+                <optgroup label="Fruit trees"><option value="citrus">Citrus (70% canopy)</option><option value="apple">Apple / Cherry / Pear</option><option value="grape_table">Grape (table)</option><option value="grape_wine">Grape (wine)</option><option value="olive">Olive</option><option value="banana">Banana (1st yr)</option><option value="walnut">Walnut</option><option value="avocado">Avocado</option></optgroup>
+                <optgroup label="Other"><option value="other">Other / Custom</option></optgroup>
+              </select>
+            </div>
+            <div class="fg">
+              <label class="fl">Growth stage</label>
+              <select id="stage-sel">
+                <option value="ini">Initial</option><option value="dev" selected>Development</option>
+                <option value="mid">Mid-season</option><option value="late">Late season</option>
+              </select>
+            </div>
+          </div>
+          <div class="rng-row">
+            <span class="rng-lbl">Canopy cover (%)</span>
+            <input type="range" id="canopy" min="0" max="100" value="60">
+            <span class="rng-val" id="canopy-out">60%</span>
+          </div>
+          <div class="rng-row">
+            <span class="rng-lbl" id="lbl-rain-rng">Eff. rainfall (mm/d)</span>
+            <input type="range" id="rainfall" min="0" max="30" step="0.5" value="0">
+            <span class="rng-val" id="rain-out">0.0</span>
+          </div>
+          <div class="g2">
+            <div class="fg"><label class="fl" id="lbl-area">Field area (ha)</label><input type="number" id="area" value="10" step="0.1" min="0.1"></div>
+            <div class="fg"><label class="fl">Irrigation efficiency (%)</label><input type="number" id="eff" value="65" min="10" max="100"></div>
+          </div>
+          <div class="kc-box">
+            <div id="other-kc-fields" style="display:none;margin-bottom:8px;padding-bottom:8px;border-bottom:1px solid var(--border)">
+              <div style="font-size:11px;font-weight:700;color:var(--text3);text-transform:uppercase;letter-spacing:0.8px;margin-bottom:6px;font-family:sans-serif">Custom Kc values (max 1.4)</div>
+              <div class="g3">
+                <div><label class="fl">Kc ini</label><input type="number" id="kc-custom-ini" value="0.40" min="0.1" max="1.4" step="0.01" style="font-size:12px"></div>
+                <div><label class="fl">Kc mid</label><input type="number" id="kc-custom-mid" value="1.10" min="0.1" max="1.4" step="0.01" style="font-size:12px"></div>
+                <div><label class="fl">Kc late</label><input type="number" id="kc-custom-late" value="0.60" min="0.1" max="1.4" step="0.01" style="font-size:12px"></div>
+              </div>
+            </div>
+            <div id="std-kc-fields">
+              <div style="font-size:11px;font-weight:700;color:var(--text3);text-transform:uppercase;letter-spacing:0.8px;margin-bottom:6px;font-family:sans-serif">Tabulated Kc — editable</div>
+              <div class="g3">
+                <div><label class="fl">Kc ini</label><input type="number" id="kc-edit-ini" value="0.40" min="0.1" max="1.4" step="0.01" style="font-size:12px"></div>
+                <div><label class="fl">Kc mid</label><input type="number" id="kc-edit-mid" value="1.20" min="0.1" max="1.4" step="0.01" style="font-size:12px"></div>
+                <div><label class="fl">Kc late</label><input type="number" id="kc-edit-late" value="0.60" min="0.1" max="1.4" step="0.01" style="font-size:12px"></div>
+              </div>
+            </div>
+            <div class="kc-row" style="margin-top:8px;padding-top:6px;border-top:1px solid var(--border)"><span style="color:var(--text2)">Canopy adjustment</span><strong id="kc-adj-val">—</strong></div>
+            <div class="kc-row"><span>Adjusted Kc used</span><strong id="kc-final" style="font-size:15px">—</strong></div>
+            <div style="font-size:10px;color:var(--text3);margin-top:4px;font-family:sans-serif">Kc_adj = 0.15 + (Kc_tab − 0.15) × (CC/100)^0.5</div>
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <div class="card">
+          <div class="card-title">Daily Results</div>
+          <div class="et0-hero">
+            <span class="et0-num" id="et0-val">—</span>
+            <span class="et0-lbl" id="et0-unit-lbl">mm/day ET₀</span>
+          </div>
+          <div class="et0-src" id="et0-src">Penman-Monteith</div>
+          <div class="g2">
+            <div class="metric-cell"><div class="mc-label">ETc (crop demand)</div><div class="mc-val"><span id="etc-val">—</span> <span class="mc-unit" id="etc-u">mm/d</span></div><div class="mc-sub">ET₀ × Kc_adj</div></div>
+            <div class="metric-cell"><div class="mc-label">Net irrigation need</div><div class="mc-val"><span id="net-val">—</span> <span class="mc-unit" id="net-u">mm/d</span></div><div class="mc-sub">ETc − rain</div></div>
+          </div>
+          <div class="g2">
+            <div class="metric-cell"><div class="mc-label">Gross irrigation need</div><div class="mc-val"><span id="gross-val">—</span> <span class="mc-unit" id="gross-u">mm/d</span></div><div class="mc-sub">Net ÷ efficiency</div></div>
+            <div class="metric-cell"><div class="mc-label">Weekly volume</div><div class="mc-val"><span id="wvol-val">—</span> <span class="mc-unit" id="wvol-u">m³</span></div><div class="mc-sub" id="wvol-sub">for 10 ha</div></div>
+          </div>
+          <div id="calc-alert"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══════════ SOIL & WATER ═══════════ -->
+  <div id="tab-soil" class="panel">
+    <div class="two-col">
+      <div>
+        <div class="card">
+          <div class="card-title">Soil Texture Class</div>
+          <div class="fg">
+            <label class="fl">Select soil texture</label>
+            <select id="soil-type">
+              <option value="sand">Sand</option><option value="loamy_sand">Loamy sand</option>
+              <option value="sandy_loam">Sandy loam</option><option value="loam" selected>Loam</option>
+              <option value="silt_loam">Silt loam</option><option value="silt">Silt</option>
+              <option value="sandy_clay_loam">Sandy clay loam</option><option value="clay_loam">Clay loam</option>
+              <option value="silty_clay_loam">Silty clay loam</option><option value="sandy_clay">Sandy clay</option>
+              <option value="silty_clay">Silty clay</option><option value="clay">Clay</option>
+            </select>
+          </div>
+          <div class="g2">
+            <div class="fg"><label class="fl" id="lbl-sfc">Field capacity (mm/m)</label><input type="number" id="s-fc" step="1"></div>
+            <div class="fg"><label class="fl" id="lbl-spwp">Perm. wilt point (mm/m)</label><input type="number" id="s-pwp" step="1"></div>
+          </div>
+          <div class="fg"><label class="fl" id="lbl-srz">Root zone depth (m)</label><input type="number" id="s-rz" value="0.8" step="0.05" min="0.1" max="3.0"></div>
+          <div id="awc-metrics" class="g2" style="margin-top:4px;margin-bottom:0"></div>
+        </div>
+        <div class="card">
+          <div class="card-title">Infiltration Note</div>
+          <p id="infil-note" style="font-size:13px;color:var(--text2);line-height:1.65;font-family:sans-serif"></p>
+        </div>
+        <div class="card" style="margin-bottom:0">
+          <div class="card-title">Soil Profile Reference</div>
+          <table class="tbl">
+            <thead><tr><th>Texture</th><th id="th-fc">FC (mm/m)</th><th id="th-pwp">PWP (mm/m)</th><th id="th-awc">AWC (mm/m)</th></tr></thead>
+            <tbody id="soil-ref-body"></tbody>
+          </table>
+        </div>
+      </div>
+      <div>
+        <div class="card" style="height:calc(100% - 14px)">
+          <div class="card-title">Available Water Capacity — Stacked Profile</div>
+          <div style="position:relative;width:100%;height:340px">
+            <canvas id="soilChart"></canvas>
+          </div>
+          <div class="leg">
+            <div class="leg-item"><span class="leg-dot" style="background:#E57373"></span>Unavailable (≤ PWP)</div>
+            <div class="leg-item"><span class="leg-dot" style="background:#2D6A4F"></span>WHC = FC − PWP</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══════════ MANAGEMENT ═══════════ -->
+  <div id="tab-mgmt" class="panel">
+    <div class="two-col">
+      <div>
+        <div class="card">
+          <div class="card-title">Irrigation Strategy</div>
+          <div class="mgmt-row">
+            <div class="mgmt-lbl">
+              <div class="mgmt-title">Management allowable deficit (MAD)</div>
+              <div class="mgmt-sub" id="mad-sub">% of AWC before triggering irrigation</div>
+            </div>
+            <input type="number" id="mad-val" class="mgmt-inp" value="50" min="10" max="80" step="5">
+            <span class="unit-lbl">%</span>
+          </div>
+          <div class="mgmt-row">
+            <div class="mgmt-lbl">
+              <div class="mgmt-title">Target refill level</div>
+              <div class="mgmt-sub" id="refill-sub">% of FC after irrigation</div>
+            </div>
+            <input type="number" id="refill-val" class="mgmt-inp" value="100" min="70" max="100" step="5">
+            <span class="unit-lbl">%FC</span>
+          </div>
+          <div class="mgmt-row">
+            <div class="mgmt-lbl">
+              <div class="mgmt-title">Max single application depth</div>
+              <div class="mgmt-sub" id="lbl-maxapp">Physical limit per run</div>
+            </div>
+            <input type="number" id="max-app" class="mgmt-inp" value="50" min="5" max="200" step="5">
+            <span class="unit-lbl" id="maxapp-u">mm</span>
+          </div>
+          <div class="mgmt-row">
+            <div class="mgmt-lbl">
+              <div class="mgmt-title">Min. irrigation interval</div>
+              <div class="mgmt-sub">Minimum days between events</div>
+            </div>
+            <input type="number" id="min-int" class="mgmt-inp" value="2" min="1" max="14">
+            <span class="unit-lbl">days</span>
+          </div>
+          <div class="mgmt-row" style="border-bottom:none;flex-wrap:wrap;gap:8px">
+            <div class="mgmt-lbl" style="flex:none;width:100%">
+              <div class="mgmt-title">Current soil moisture content</div>
+              <div style="display:flex;gap:8px;align-items:center;margin-top:5px;flex-wrap:wrap">
+                <select id="sm-mode" style="width:160px;font-size:12px">
+                  <option value="awc">% of AWC (0=PWP, 100=FC)</option>
+                  <option value="vol">Volumetric % (sensor)</option>
+                </select>
+                <input type="number" id="sm-val" style="width:80px;font-size:13px" value="80" min="0" max="200">
+                <span class="unit-lbl" id="sm-unit">%FC</span>
+              </div>
+              <div class="mgmt-sub" id="sm-hint" style="margin-top:4px">Enter current moisture as % of field capacity</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card" style="margin-bottom:0">
+          <div class="card-title">Irrigation System</div>
+          <div class="mgmt-row">
+            <div class="mgmt-lbl">
+              <div class="mgmt-title">System type</div>
+              <div class="mgmt-sub">Sets default efficiency</div>
+            </div>
+            <select id="sys-type" style="width:170px">
+              <option value="drip">Drip / subsurface</option>
+              <option value="sprinkler">Sprinkler</option>
+              <option value="pivot">Pivot / linear move</option>
+              <option value="furrow" selected>Furrow / flood</option>
+            </select>
+          </div>
+          <div class="mgmt-row" style="border-bottom:none">
+            <div class="mgmt-lbl">
+              <div class="mgmt-title">Irrigation efficiency</div>
+              <div class="mgmt-sub">Synced with Calculator tab</div>
+            </div>
+            <input type="number" id="mgmt-eff" class="mgmt-inp" value="50" min="10" max="100">
+            <span class="unit-lbl">%</span>
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <div class="card">
+          <div class="card-title">Management Summary</div>
+          <div id="mgmt-metrics" class="g2" style="margin-bottom:12px"></div>
+          <div class="card-title" style="margin-top:4px">Soil Moisture vs. Thresholds</div>
+          <div style="position:relative;width:100%;height:200px">
+            <canvas id="madChart"></canvas>
+          </div>
+          <div class="leg">
+            <div class="leg-item"><span class="leg-dot" style="background:#BBDEFB"></span>Field capacity</div>
+            <div class="leg-item"><span class="leg-dot" style="background:#F0B429"></span>MAD threshold</div>
+            <div class="leg-item"><span class="leg-dot" style="background:#E57373"></span>PWP</div>
+            <div class="leg-item"><span class="leg-dot" style="background:#1565C0"></span>Actual SM</div>
+          </div>
+        </div>
+        <div class="card" style="margin-bottom:0">
+          <div class="card-title">MAD Guide by Crop Sensitivity</div>
+          <table class="tbl">
+            <thead><tr><th>Sensitivity</th><th>Crops</th><th>Typical MAD</th></tr></thead>
+            <tbody>
+              <tr><td><span class="badge badge-r">High</span></td><td>Tomato, potato</td><td>30–40%</td></tr>
+              <tr><td><span class="badge badge-a">Moderate</span></td><td>Maize, soybean, wheat</td><td>40–55%</td></tr>
+              <tr><td><span class="badge badge-g">Low</span></td><td>Cotton, sunflower</td><td>55–65%</td></tr>
+              <tr><td><span class="badge badge-b">Very low</span></td><td>Sugarcane, rice</td><td>65–75%</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══════════ SCHEDULE ═══════════ -->
+  <div id="tab-sched" class="panel">
+    <div class="card">
+      <div class="card-title">Schedule Settings</div>
+      <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:12px">
+        <div style="display:flex;align-items:center;gap:8px">
+          <label style="font-size:12px;color:var(--text2);font-family:sans-serif">Start day:</label>
+          <select id="start-day" style="width:130px">
+            <option value="0">Monday</option><option value="1">Tuesday</option><option value="2">Wednesday</option>
+            <option value="3">Thursday</option><option value="4">Friday</option><option value="5">Saturday</option>
+            <option value="6">Sunday</option>
+          </select>
+        </div>
+        <div style="font-size:11px;color:var(--text3);flex:1;font-family:sans-serif">Edit ET₀ and rainfall per day, then press Recalculate.</div>
+        <button class="recalc-btn" id="recalc-btn">↺ Recalculate</button>
+      </div>
+      <div style="overflow-x:auto">
+        <table class="tbl" style="min-width:680px">
+          <thead>
+            <tr>
+              <th>Day</th>
+              <th id="sh-et0">ET₀ (mm)</th>
+              <th id="sh-rain">Rain (mm)</th>
+              <th id="sh-etc">ETc (mm)</th>
+              <th id="sh-sm">SM (mm)</th>
+              <th id="sh-raw">% RAW</th>
+              <th id="sh-awc">% AWC</th>
+              <th>Irrigate?</th>
+              <th id="sh-dep">Depth (mm)</th>
+            </tr>
+          </thead>
+          <tbody id="sched-body"></tbody>
+        </table>
+      </div>
+    </div>
+    <div class="g4" id="sched-metrics"></div>
+    <div class="card" style="margin-top:4px">
+      <div class="card-title">Fig. 1 — ETc, Rainfall &amp; Irrigation</div>
+      <div style="position:relative;width:100%;height:210px">
+        <canvas id="weekChart1"></canvas>
+      </div>
+      <div class="leg" style="margin-top:8px">
+        <div class="leg-item"><span class="leg-line" style="border-color:#E53935;border-top-style:dashed"></span>ETc</div>
+        <div class="leg-item"><span class="leg-dot" style="background:#BBDEFB"></span>Rainfall</div>
+        <div class="leg-item"><span class="leg-dot" style="background:#2D6A4F"></span>Irrigation</div>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-title">Fig. 2 — Soil Moisture</div>
+      <div style="position:relative;width:100%;height:210px">
+        <canvas id="weekChart2"></canvas>
+      </div>
+      <div class="leg" style="margin-top:8px">
+        <div class="leg-item"><span class="leg-line" style="border-color:#1565C0"></span>Soil moisture (mm)</div>
+        <div class="leg-item"><span class="leg-line" style="border-color:#F0B429;border-top-style:dashed"></span>MAD threshold</div>
+        <div class="leg-item"><span class="leg-dot" style="background:rgba(187,222,251,0.5)"></span>FC → MAD zone</div>
+        <div class="leg-item"><span class="leg-dot" style="background:rgba(239,154,154,0.35)"></span>MAD → PWP zone</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══════════ CROP LIBRARY ═══════════ -->
+  <div id="tab-crops" class="panel">
+    <div class="card">
+      <div class="card-title">FAO-56 Crop Coefficients &amp; Parameters</div>
+      <div style="overflow-x:auto">
+        <table class="tbl">
+          <thead><tr><th>Crop</th><th>Kc ini</th><th>Kc mid</th><th>Kc late</th><th>Max height (m)</th><th>Max root depth (m)</th><th>Typical MAD</th></tr></thead>
+          <tbody id="crop-tbl"></tbody>
+        </table>
+      </div>
+    </div>
+    <div class="card" style="margin-bottom:0">
+      <div class="card-title">Canopy Cover Effect on Kc</div>
+      <div style="position:relative;width:100%;height:200px">
+        <canvas id="canopyChart"></canvas>
+      </div>
+      <div class="leg" style="margin-top:8px">
+        <div class="leg-item"><span class="leg-line" style="border-color:#1565C0"></span>Adjusted Kc</div>
+        <div class="leg-item"><span class="leg-line" style="border-color:#F0B429;border-top-style:dashed"></span>Tabulated Kc</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+// ══════════════════════════════════════════
+//  DATA
+// ══════════════════════════════════════════
+var UNITS = 'metric';
+
+var CROPS = {
+  // Cereals
+  maize:       {n:'Maize (field corn)',    ini:0.30,mid:1.20,late:0.60,h:2.0,rz:1.0,mad:50},
+  maize_sweet: {n:'Maize (sweet corn)',    ini:0.30,mid:1.15,late:1.05,h:1.5,rz:1.0,mad:50},
+  wheat:       {n:'Wheat (spring)',        ini:0.30,mid:1.15,late:0.25,h:1.0,rz:1.0,mad:55},
+  wheat_winter:{n:'Wheat (winter)',        ini:0.40,mid:1.15,late:0.25,h:1.0,rz:1.5,mad:55},
+  barley:      {n:'Barley',               ini:0.30,mid:1.15,late:0.25,h:1.0,rz:1.0,mad:55},
+  oats:        {n:'Oats',                 ini:0.30,mid:1.15,late:0.25,h:1.0,rz:1.0,mad:55},
+  sorghum:     {n:'Sorghum (grain)',       ini:0.30,mid:1.05,late:0.55,h:1.5,rz:1.0,mad:50},
+  millet:      {n:'Millet',               ini:0.30,mid:1.00,late:0.30,h:1.5,rz:1.0,mad:50},
+  rice:        {n:'Rice (paddy)',          ini:1.05,mid:1.20,late:0.75,h:1.0,rz:0.5,mad:20},
+  // Legumes
+  soybean:     {n:'Soybean',              ini:0.40,mid:1.15,late:0.50,h:0.8,rz:0.6,mad:50},
+  bean_green:  {n:'Beans (green)',         ini:0.50,mid:1.05,late:0.90,h:0.4,rz:0.5,mad:45},
+  bean_dry:    {n:'Beans (dry)',           ini:0.40,mid:1.15,late:0.35,h:0.4,rz:0.6,mad:45},
+  pea:         {n:'Peas',                 ini:0.50,mid:1.15,late:1.10,h:0.5,rz:0.6,mad:35},
+  lentil:      {n:'Lentil',               ini:0.40,mid:1.10,late:0.30,h:0.5,rz:0.6,mad:50},
+  groundnut:   {n:'Groundnut (peanut)',    ini:0.40,mid:1.15,late:0.60,h:0.4,rz:0.5,mad:50},
+  chickpea:    {n:'Chickpea',             ini:0.40,mid:1.00,late:0.35,h:0.4,rz:0.6,mad:50},
+  // Vegetables
+  tomato:      {n:'Tomato',               ini:0.60,mid:1.15,late:0.80,h:0.6,rz:0.7,mad:40},
+  potato:      {n:'Potato',               ini:0.50,mid:1.15,late:0.75,h:0.6,rz:0.4,mad:35},
+  sweet_potato:{n:'Sweet potato',         ini:0.50,mid:1.15,late:0.65,h:0.4,rz:1.0,mad:65},
+  onion:       {n:'Onion (dry)',           ini:0.70,mid:1.05,late:0.75,h:0.4,rz:0.3,mad:30},
+  cabbage:     {n:'Cabbage',              ini:0.70,mid:1.05,late:0.95,h:0.4,rz:0.5,mad:45},
+  carrot:      {n:'Carrot',               ini:0.70,mid:1.05,late:0.95,h:0.3,rz:0.5,mad:35},
+  lettuce:     {n:'Lettuce',              ini:0.70,mid:1.00,late:0.95,h:0.3,rz:0.3,mad:30},
+  pepper:      {n:'Sweet pepper (bell)',   ini:0.60,mid:1.05,late:0.90,h:0.7,rz:0.5,mad:30},
+  cucumber:    {n:'Cucumber (fresh)',      ini:0.60,mid:1.00,late:0.75,h:0.3,rz:0.5,mad:50},
+  watermelon:  {n:'Watermelon',           ini:0.40,mid:1.00,late:0.75,h:0.4,rz:0.8,mad:40},
+  sugar_beet:  {n:'Sugar beet',           ini:0.35,mid:1.20,late:0.70,h:0.5,rz:0.7,mad:55},
+  // Industrial / Fibre
+  cotton:      {n:'Cotton',               ini:0.35,mid:1.20,late:0.60,h:1.4,rz:1.0,mad:65},
+  sunflower:   {n:'Sunflower',            ini:0.35,mid:1.10,late:0.35,h:2.0,rz:0.8,mad:45},
+  sugarcane:   {n:'Sugarcane',            ini:0.40,mid:1.25,late:0.75,h:3.0,rz:1.2,mad:65},
+  canola:      {n:'Rapeseed / Canola',    ini:0.35,mid:1.08,late:0.35,h:0.6,rz:1.0,mad:50},
+  flax:        {n:'Flax',                 ini:0.35,mid:1.10,late:0.25,h:1.2,rz:1.0,mad:50},
+  // Forages
+  alfalfa:     {n:'Alfalfa hay',          ini:0.40,mid:0.95,late:0.90,h:0.7,rz:1.0,mad:55},
+  bermuda:     {n:'Bermuda hay',          ini:0.55,mid:1.00,late:0.85,h:0.35,rz:0.5,mad:55},
+  grass_cool:  {n:'Turf / Pasture (cool)',ini:0.90,mid:0.95,late:0.95,h:0.1,rz:0.5,mad:40},
+  // Fruit trees
+  citrus:      {n:'Citrus (70% canopy)',  ini:0.70,mid:0.65,late:0.70,h:4.0,rz:1.2,mad:50},
+  apple:       {n:'Apple / Cherry / Pear',ini:0.45,mid:0.95,late:0.70,h:4.0,rz:1.0,mad:50},
+  grape_table: {n:'Grape (table)',        ini:0.30,mid:0.85,late:0.45,h:2.0,rz:1.0,mad:35},
+  grape_wine:  {n:'Grape (wine)',         ini:0.30,mid:0.70,late:0.45,h:1.5,rz:1.0,mad:45},
+  olive:       {n:'Olive (40–60% cover)', ini:0.65,mid:0.70,late:0.70,h:4.0,rz:1.2,mad:65},
+  banana:      {n:'Banana (1st year)',    ini:0.50,mid:1.10,late:1.00,h:3.0,rz:0.5,mad:35},
+  walnut:      {n:'Walnut orchard',       ini:0.50,mid:1.10,late:0.65,h:4.5,rz:1.7,mad:50},
+  avocado:     {n:'Avocado',             ini:0.60,mid:0.85,late:0.75,h:3.0,rz:1.0,mad:70},
+  // Custom
+  other:       {n:'Other / Custom',       ini:0.40,mid:1.10,late:0.60,h:1.0,rz:0.8,mad:50}
+};
+
+var SOILS = {
+  sand:            {fc:70,  pwp:20,  note:'Very fast infiltration (>25 mm/hr). High leaching risk. Best suited for drip or very frequent light irrigation.'},
+  loamy_sand:      {fc:110, pwp:40,  note:'Fast infiltration. Low water retention. Use drip or micro-irrigation for efficiency.'},
+  sandy_loam:      {fc:160, pwp:70,  note:'Moderate–fast infiltration. Good root development. Suitable for most irrigation systems.'},
+  loam:            {fc:220, pwp:100, note:'Excellent balance of infiltration and retention. Ideal agricultural soil for all irrigation methods.'},
+  silt_loam:       {fc:260, pwp:110, note:'High WHC. Moderate infiltration. Prone to surface crusting — reduce application rate for furrow.'},
+  silt:            {fc:280, pwp:120, note:'Very high WHC. Risk of surface sealing. Avoid heavy single applications.'},
+  sandy_clay_loam: {fc:190, pwp:130, note:'Moderate WHC. Runoff risk if application rate exceeds infiltration capacity.'},
+  clay_loam:       {fc:260, pwp:170, note:'High WHC but slow infiltration. Consider split irrigations.'},
+  silty_clay_loam: {fc:300, pwp:190, note:'Very slow drainage. Use drip or surge irrigation. Long intervals required.'},
+  sandy_clay:      {fc:240, pwp:180, note:'Slow infiltration. Use subsurface drip. Very prone to runoff.'},
+  silty_clay:      {fc:320, pwp:210, note:'Slow drainage. Very careful scheduling needed. Drip recommended.'},
+  clay:            {fc:350, pwp:230, note:'Slowest infiltration (<2 mm/hr). Very long application intervals essential. Use drip or furrow with surge.'}
+};
+
+var SYS_EFF = {drip:90, sprinkler:80, pivot:85, furrow:50};
+var ALL_DAYS = ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
+
+// Shared state (mm, ha, etc.)
+var ST = {
+  et0:5, etc:5, net:5, gross:5, kc:1, rain:0,
+  awcM:96, madMM:48, rawM:48, fcM:176, pwpM:80,
+  mad:50, area:10, eff:65
+};
+
+var charts = {soil:null, mad:null, week1:null, week2:null, canopy:null};
+
+// ══════════════════════════════════════════
+//  UNIT HELPERS
+// ══════════════════════════════════════════
+function m(){return UNITS==='metric';}
+function f2m(v){return m()?v:v/0.0393701;}   // display→mm
+function m2f(v){return m()?v:v*0.0393701;}   // mm→display
+function c2f(v){return m()?v:v*9/5+32;}
+function f2c(v){return m()?v:(v-32)*5/9;}
+function ft2m(v){return m()?v:v/3.28084;}    // display→m
+function m2ft(v){return m()?v:v*3.28084;}    // m→display
+function ha2ac(v){return m()?v:v*2.47105;}
+function m32gal(v){return m()?v:v*264.172;}
+function mmm2inf(v){return m()?v:v/83.3333;} // mm/m → in/ft
+
+function setUnits(u){
+  UNITS=u;
+  document.getElementById('ut-m').classList.toggle('active',u==='metric');
+  document.getElementById('ut-i').classList.toggle('active',u==='imperial');
+  updateLabels();
+  calcAll();
+}
+
+function updateLabels(){
+  var M=m();
+  id('lbl-tmax').textContent='Max temp ('+(M?'°C':'°F')+')';
+  id('lbl-tmin').textContent='Min temp ('+(M?'°C':'°F')+')';
+  id('lbl-wind').textContent='Wind speed ('+(M?'m/s':'mph')+')';
+  id('elev-unit').textContent=M?'(m)':'(ft)';
+  id('et0-unit-lbl').textContent=(M?'mm':'in')+'/day ET₀';
+  id('lbl-rain-rng').textContent='Eff. rainfall ('+(M?'mm':'in')+'/d)';
+  id('lbl-area').textContent='Field area ('+(M?'ha':'ac')+')';
+  id('lbl-et0m').textContent='Reference ET₀ ('+(M?'mm':'in')+'/day)';
+  id('etc-u').textContent=M?'mm/d':'in/d';
+  id('net-u').textContent=M?'mm/d':'in/d';
+  id('gross-u').textContent=M?'mm/d':'in/d';
+  id('wvol-u').textContent=M?'m³':'gal';
+  id('lbl-sfc').textContent='Field capacity ('+(M?'mm/m':'in/ft')+')';
+  id('lbl-spwp').textContent='Perm. wilt point ('+(M?'mm/m':'in/ft')+')';
+  id('lbl-srz').textContent='Root zone depth ('+(M?'m':'ft')+')';
+  id('maxapp-u').textContent=M?'mm':'in';
+  id('th-fc').textContent=M?'FC (mm/m)':'FC (in/ft)';
+  id('th-pwp').textContent=M?'PWP (mm/m)':'PWP (in/ft)';
+  id('th-awc').textContent=M?'AWC (mm/m)':'AWC (in/ft)';
+  id('sh-et0').textContent='ET₀ ('+(M?'mm':'in')+')';
+  id('sh-rain').textContent='Rain ('+(M?'mm':'in')+')';
+  id('sh-etc').textContent='ETc ('+(M?'mm':'in')+')';
+  id('sh-sm').textContent='SM ('+(M?'mm':'in')+')';
+  id('sh-dep').textContent='Depth ('+(M?'mm':'in')+')';
+}
+
+// ══════════════════════════════════════════
+//  HELPERS
+// ══════════════════════════════════════════
+function id(s){return document.getElementById(s);}
+function v(s){return parseFloat(id(s).value)||0;}
+
+function getSoilInputsMM(){
+  // s-fc and s-pwp are always stored in display units (mm/m or in/ft)
+  var fcDisp =parseFloat(id('s-fc').value)||SOILS[id('soil-type').value].fc;
+  var pwpDisp=parseFloat(id('s-pwp').value)||SOILS[id('soil-type').value].pwp;
+  var fc_mm  =m()?fcDisp:fcDisp*83.3333;  // in/ft → mm/m
+  var pwp_mm =m()?pwpDisp:pwpDisp*83.3333;
+  var rzDisp =v('s-rz');
+  var rz_m   =ft2m(rzDisp);
+  return {fcPm:fc_mm, pwpPm:pwp_mm, rz:rz_m};
+}
+
+function getKcTab(crop,stage){
+  var c=CROPS[crop];
+  var ini, mid, late;
+  if(crop==='other'){
+    ini =parseFloat(id('kc-custom-ini').value)||0.40;
+    mid =parseFloat(id('kc-custom-mid').value)||1.10;
+    late=parseFloat(id('kc-custom-late').value)||0.60;
+  } else {
+    ini =parseFloat(id('kc-edit-ini').value)||c.ini;
+    mid =parseFloat(id('kc-edit-mid').value)||c.mid;
+    late=parseFloat(id('kc-edit-late').value)||c.late;
+  }
+  if(stage==='ini') return ini;
+  if(stage==='dev') return (ini+mid)/2;
+  if(stage==='mid') return mid;
+  return late;
+}
+
+function loadCropKc(){
+  var crop=id('crop-sel').value;
+  var isOther=(crop==='other');
+  id('other-kc-fields').style.display=isOther?'block':'none';
+  id('std-kc-fields').style.display=isOther?'none':'block';
+  if(!isOther){
+    var c=CROPS[crop];
+    id('kc-edit-ini').value=c.ini.toFixed(2);
+    id('kc-edit-mid').value=c.mid.toFixed(2);
+    id('kc-edit-late').value=c.late.toFixed(2);
+  }
+}
+
+function kcCanopy(kcTab,cc){
+  return 0.15+(kcTab-0.15)*Math.pow(Math.min(100,cc)/100,0.5);
+}
+
+// ══════════════════════════════════════════
+//  ET₀ CALCULATION
+// ══════════════════════════════════════════
+function calcET0(){
+  var method=id('et-method').value;
+  var txD=v('tmax'), tnD=v('tmin');
+  var tx=m()?txD:f2c(txD), tn=m()?tnD:f2c(tnD);
+  var lat=v('lat'), doy=v('doy');
+
+  // Ra from lat/doy (used by both PM and HG)
+  function getRa(lat,doy){
+    var phi=lat*Math.PI/180;
+    var dr=1+0.033*Math.cos(2*Math.PI*doy/365);
+    var d=0.409*Math.sin(2*Math.PI*doy/365-1.39);
+    var ws=Math.acos(Math.min(1,Math.max(-1,-Math.tan(phi)*Math.tan(d))));
+    return (24/Math.PI)*0.082*dr*(ws*Math.sin(phi)*Math.sin(d)+Math.cos(phi)*Math.cos(d)*Math.sin(ws));
+  }
+
+  if(method==='manual'){
+    var rawV=v('et0-manual');
+    return m()?rawV:rawV*25.4;
+  }
+  if(method==='hg'){
+    var Tm=(tx+tn)/2;
+    var Ra=getRa(lat,doy);
+    return Math.max(0,0.0023*(Tm+17.8)*Math.pow(Math.max(0,tx-tn),0.5)*Ra);
+  }
+  // Penman-Monteith
+  var Tm=(tx+tn)/2;
+  var uD=v('wind');
+  var u=m()?uD:uD*0.44704;
+  var rh=v('rh');
+  var Rs_Wm2=v('solar');
+  var Rs=Rs_Wm2*0.0864; // W/m² → MJ/m²/day
+  var elevD=v('elev');
+  var elevM=m()?elevD:elevD/3.28084;
+  var P=101.3*Math.pow((293-0.0065*elevM)/293,5.26);
+  var gm=0.000665*P;
+  var estx=0.6108*Math.exp(17.27*tx/(tx+237.3));
+  var estn=0.6108*Math.exp(17.27*tn/(tn+237.3));
+  var es=(estx+estn)/2;
+  var ea=(rh/100)*es;
+  var dlt=4098*(0.6108*Math.exp(17.27*Tm/(Tm+237.3)))/Math.pow(Tm+237.3,2);
+  var Ra=getRa(lat,doy);
+  var Rso=(0.75+2e-5*elevM)*Ra;
+  var Rns=(1-0.23)*Rs;
+  var TkMax=tx+273.16, TkMin=tn+273.16;
+  var Rnl=4.903e-9*((Math.pow(TkMax,4)+Math.pow(TkMin,4))/2)*(0.34-0.14*Math.sqrt(Math.max(0,ea)))*(1.35*Math.min(1,Rs/Math.max(0.001,Rso))-0.35);
+  var Rn=Rns-Rnl;
+  return Math.max(0,(0.408*dlt*Rn+gm*(900/(Tm+273))*u*(es-ea))/(dlt+gm*(1+0.34*u)));
+}
+
+// ══════════════════════════════════════════
+//  MAIN CALC
+// ══════════════════════════════════════════
+function calcAll(){
+  var method=id('et-method').value;
+  var isHG=method==='hg', isPM=method==='pm', isManual=method==='manual';
+
+  // Show/hide fields
+  id('temp-fields').style.display    = isManual?'none':'block';
+  id('pm-extra').style.display       = isPM?'block':'none';
+  id('latdoy-fields').style.display  = isManual?'none':'block';
+  id('manual-fields').style.display  = isManual?'block':'none';
+
+  var et0_mm=calcET0();
+  id('et0-src').textContent=isPM?'Penman-Monteith (FAO-56)':isHG?'Hargreaves-Samani':'User-defined';
+
+  var crop=id('crop-sel').value, stage=id('stage-sel').value;
+  var cc=v('canopy');
+  var areaD=v('area');
+  var area_ha=m()?areaD:areaD/2.47105;
+  var eff=v('eff');
+  var rainD=v('rainfall');
+  var rain_mm=m()?rainD:rainD*25.4;
+
+  var kcTab=getKcTab(crop,stage), kcAdj=kcCanopy(kcTab,cc);
+  var etc_mm=et0_mm*kcAdj;
+  var net_mm=Math.max(0,etc_mm-rain_mm);
+  var gross_mm=net_mm/(eff/100);
+  var wvol_m3=gross_mm*7*area_ha*10;
+
+  // soil
+  var s=getSoilInputsMM();
+  var fcM=s.fcPm*s.rz, pwpM=s.pwpPm*s.rz;
+  var awcM=fcM-pwpM;
+  var mad=v('mad-val');
+  var madMM=awcM*(mad/100);
+  // RAW = (FC-PWP) - MAD  =  AWC - MAD threshold
+  var rawM=awcM-madMM;
+
+  ST={et0:et0_mm,etc:etc_mm,net:net_mm,gross:gross_mm,kc:kcAdj,
+      awcM:awcM,madMM:madMM,rawM:rawM,fcM:fcM,pwpM:pwpM,
+      mad:mad,area:area_ha,eff:eff,rain:rain_mm};
+
+  // display
+  var fd=m()?1:0.0393701;
+  id('et0-val').textContent   =(et0_mm*fd).toFixed(2);
+  id('etc-val').textContent   =(etc_mm*fd).toFixed(2);
+  id('net-val').textContent   =(net_mm*fd).toFixed(2);
+  id('gross-val').textContent =(gross_mm*fd).toFixed(2);
+  id('wvol-val').textContent  =m()?(wvol_m3.toFixed(0)):Math.round(m32gal(wvol_m3)).toLocaleString();
+  id('wvol-sub').textContent  ='for '+areaD.toFixed(1)+(m()?' ha':' ac');
+  var diff=kcAdj-kcTab;
+  id('kc-adj-val').textContent=(diff>=0?'+':'')+diff.toFixed(3);
+  id('kc-adj-val').style.color=diff<0?'var(--danger)':'var(--accent)';
+  id('kc-final').textContent  =kcAdj.toFixed(3);
+
+  var alertHTML='';
+  if(rain_mm>=etc_mm) alertHTML='<div class="alert alert-g">✓ Rainfall meets crop demand. No supplemental irrigation needed.</div>';
+  else if(gross_mm>et0_mm*1.5) alertHTML='<div class="alert alert-r">⚠ Gross irrigation exceeds 1.5× ET₀. Check system losses.</div>';
+  else alertHTML='<div class="alert alert-b">ℹ Apply '+(gross_mm*fd).toFixed(2)+(m()?'mm':'in')+' gross / '+(net_mm*fd).toFixed(2)+' net per day.</div>';
+  id('calc-alert').innerHTML=alertHTML;
+
+  id('mgmt-eff').value=eff;
+  updateMgmtPanel();
+  updateSoilMetrics();
+  rebuildSoilChart();
+}
+
+// ══════════════════════════════════════════
+//  SOIL TAB
+// ══════════════════════════════════════════
+function loadSoil(){
+  var key=id('soil-type').value;
+  var s=SOILS[key];
+  if(m()){
+    id('s-fc').value=s.fc;
+    id('s-pwp').value=s.pwp;
+  } else {
+    id('s-fc').value=(s.fc/83.3333).toFixed(3);
+    id('s-pwp').value=(s.pwp/83.3333).toFixed(3);
+  }
+  id('infil-note').textContent=s.note;
+  calcAll();
+}
+
+function updateSoilMetrics(){
+  var s=getSoilInputsMM();
+  var awcMm=(s.fcPm-s.pwpPm)*s.rz;
+  var fcMm=s.fcPm*s.rz;
+  var fd=m()?1:0.0393701;
+  var rzD=v('s-rz');
+  var fcPmD=parseFloat(id('s-fc').value)||0;
+  var pwpPmD=parseFloat(id('s-pwp').value)||0;
+  id('awc-metrics').innerHTML=
+    '<div class="metric-cell"><div class="mc-label">Total AWC in root zone</div><div class="mc-val">'+(awcMm*fd).toFixed(1)+' <span class="mc-unit">'+(m()?'mm':'in')+'</span></div><div class="mc-sub">'+(fcPmD-pwpPmD).toFixed(m()?0:3)+(m()?' mm/m':' in/ft')+' × '+rzD+(m()?' m':' ft')+'</div></div>'+
+    '<div class="metric-cell"><div class="mc-label">FC in root zone</div><div class="mc-val">'+(fcMm*fd).toFixed(1)+' <span class="mc-unit">'+(m()?'mm':'in')+'</span></div><div class="mc-sub">'+fcPmD.toFixed(m()?0:3)+(m()?' mm/m':' in/ft')+' × '+rzD+(m()?' m':' ft')+'</div></div>';
+}
+
+function buildSoilRef(){
+  var rows='';
+  Object.keys(SOILS).forEach(function(k){
+    var s=SOILS[k];
+    var f=m()?1:1/83.3333; var dp=m()?0:3;
+    rows+='<tr><td>'+k.replace(/_/g,' ')+'</td><td>'+(s.fc*f).toFixed(dp)+'</td><td>'+(s.pwp*f).toFixed(dp)+'</td><td>'+((s.fc-s.pwp)*f).toFixed(dp)+'</td></tr>';
+  });
+  id('soil-ref-body').innerHTML=rows;
+}
+
+function rebuildSoilChart(){
+  var s=getSoilInputsMM();
+  var fd=m()?1:0.0393701;
+  var selKey=id('soil-type').value;
+  var keys=Object.keys(SOILS);
+  var labels=keys.map(function(k){return k.replace(/_/g,' ');});
+  var pwpV=[],whcV=[];
+
+  keys.forEach(function(k){
+    var so=SOILS[k];
+    var fcPm=k===selKey?s.fcPm:so.fc;
+    var pwpPm=k===selKey?s.pwpPm:so.pwp;
+    var fc=fcPm*s.rz*fd, pwp=pwpPm*s.rz*fd;
+    pwpV.push(parseFloat(pwp.toFixed(2)));
+    whcV.push(parseFloat((fc-pwp).toFixed(2)));
+  });
+
+  if(charts.soil) charts.soil.destroy();
+  charts.soil=new Chart(id('soilChart'),{
+    type:'bar',
+    data:{labels:labels,datasets:[
+      {label:'Unavailable (PWP)',data:pwpV,backgroundColor:'#E57373',borderWidth:0,stack:'s'},
+      {label:'WHC = FC - PWP',  data:whcV,backgroundColor:'#2D6A4F',borderWidth:0,stack:'s'}
+    ]},
+    options:{responsive:true,maintainAspectRatio:false,
+      plugins:{legend:{display:false}},
+      scales:{
+        x:{stacked:true,grid:{display:false},ticks:{font:{size:9},maxRotation:45,autoSkip:false}},
+        y:{stacked:true,grid:{color:'rgba(0,0,0,0.04)'},ticks:{font:{size:10},callback:function(v){return v+(m()?'mm':'in');}},beginAtZero:true,
+           title:{display:true,text:m()?'mm (root zone)':'in (root zone)',font:{size:10}}}
+      }
+    }
+  });
+}
+
+// ══════════════════════════════════════════
+//  MANAGEMENT TAB
+// ══════════════════════════════════════════
+function getActualSM_mm(){
+  var mode=id('sm-mode').value, inp=v('sm-val');
+  var fcM=ST.fcM, pwpM=ST.pwpM, awcM=ST.awcM;
+  if(mode==='awc'){
+    // 0% = PWP, 100% = FC  →  SM = PWP + AWC*(inp/100)
+    return pwpM + awcM*(inp/100);
+  }
+  // volumetric: theta_v * rz * 1000
+  var rz=getSoilInputsMM().rz;
+  return (inp/100)*rz*1000;
+}
+
+function updateSMHint(){
+  var mode=id('sm-mode').value;
+  if(mode==='awc'){
+    id('sm-hint').textContent='0% = permanent wilt point (PWP), 100% = field capacity (FC)';
+    id('sm-unit').textContent='%AWC';
+  } else {
+    id('sm-hint').textContent='Volumetric water content from soil moisture sensor';
+    id('sm-unit').textContent='%vol';
+  }
+}
+
+function loadSystem(){
+  var key=id('sys-type').value;
+  id('mgmt-eff').value=SYS_EFF[key];
+  id('eff').value=SYS_EFF[key];
+  calcAll();
+}
+
+function syncEff(src){
+  var val=parseFloat(id(src==='mgmt'?'mgmt-eff':'eff').value)||50;
+  id(src==='mgmt'?'eff':'mgmt-eff').value=val;
+  calcAll();
+}
+
+function updateMgmtPanel(){
+  var mad=v('mad-val'), maxApp=v('max-app');
+  var fcM=ST.fcM, pwpM=ST.pwpM, awcM=ST.awcM, madMM=ST.madMM, rawM=ST.rawM;
+  var drDaily=ST.net>0.01?ST.net:0.01;
+  var fd=m()?1:0.0393701;
+  var maxApp_mm=m()?maxApp:maxApp*25.4;
+
+  // Linked sub-labels
+  id('mad-sub').textContent='MAD threshold = '+(madMM*fd).toFixed(1)+(m()?'mm':'in')+' | FC='+(fcM*fd).toFixed(0)+', PWP='+(pwpM*fd).toFixed(0)+(m()?' mm':' in');
+  id('refill-sub').textContent='Target = '+(fcM*(v('refill-val')/100)*fd).toFixed(0)+(m()?'mm':'in')+' ('+v('refill-val')+'% of FC)';
+
+  var smMM=getActualSM_mm();
+  var drNow=Math.max(0,fcM-smMM);
+  var daysToMAD=drDaily>0.01?Math.max(0,(madMM-drNow)/drDaily).toFixed(1):'—';
+
+  id('mgmt-metrics').innerHTML=
+    '<div class="metric-cell"><div class="mc-label">Days to MAD trigger</div><div class="mc-val">'+daysToMAD+' <span class="mc-unit">d</span></div><div class="mc-sub">from current SM</div></div>'+
+    '<div class="metric-cell"><div class="mc-label">RAW (readily avail.)</div><div class="mc-val">'+(rawM*fd).toFixed(1)+' <span class="mc-unit">'+(m()?'mm':'in')+'</span></div><div class="mc-sub">(FC−PWP) − MAD</div></div>'+
+    '<div class="metric-cell"><div class="mc-label">Actual SM</div><div class="mc-val">'+(smMM*fd).toFixed(1)+' <span class="mc-unit">'+(m()?'mm':'in')+'</span></div><div class="mc-sub">from sensor input</div></div>'+
+    '<div class="metric-cell"><div class="mc-label">Net app. depth</div><div class="mc-val">'+(Math.min(maxApp_mm,rawM)*fd).toFixed(1)+' <span class="mc-unit">'+(m()?'mm':'in')+'</span></div><div class="mc-sub">per event</div></div>';
+
+  // Chart: FC, MAD threshold, PWP, actual SM — all in mm converted to display
+  var vals =[fcM*fd, (fcM-madMM)*fd, pwpM*fd, smMM*fd];
+  var colors=['#BBDEFB','#F0B429','#E57373','#1565C0'];
+  var lbls  =['Field capacity','MAD threshold','PWP','Actual SM'];
+  if(charts.mad) charts.mad.destroy();
+  charts.mad=new Chart(id('madChart'),{
+    type:'bar',
+    data:{labels:lbls,datasets:[{data:vals,backgroundColor:colors,borderWidth:0}]},
+    options:{responsive:true,maintainAspectRatio:false,
+      plugins:{legend:{display:false}},
+      scales:{
+        x:{grid:{display:false},ticks:{font:{size:11}}},
+        y:{grid:{color:'rgba(0,0,0,0.05)'},ticks:{font:{size:11},callback:function(vv){return vv.toFixed(1)+(m()?'mm':'in');}},beginAtZero:true}
+      }
+    }
+  });
+}
+
+// ══════════════════════════════════════════
+//  SCHEDULE TAB
+// ══════════════════════════════════════════
+function buildScheduleInputs(){
+  var startIdx=parseInt(id('start-day').value);
+  var fd=m()?1:0.0393701;
+  var et0D=(ST.et0*fd).toFixed(2);
+  var rainD=(ST.rain*fd).toFixed(1);
+  var rows='';
+  for(var i=0;i<7;i++){
+    var day=ALL_DAYS[(startIdx+i)%7];
+    rows+='<tr>'+
+      '<td><strong>'+day.slice(0,3)+'</strong></td>'+
+      '<td><input class="sched-inp" id="se0-'+i+'" type="number" value="'+et0D+'" min="0" max="50" step="0.01"></td>'+
+      '<td><input class="sched-inp" id="srn-'+i+'" type="number" value="'+rainD+'" min="0" max="50" step="0.1"></td>'+
+      '<td id="etc-'+i+'">—</td>'+
+      '<td id="ssm-'+i+'">—</td>'+
+      '<td id="raw-'+i+'">—</td>'+
+      '<td id="awc-'+i+'">—</td>'+
+      '<td id="irr-'+i+'">—</td>'+
+      '<td id="dep-'+i+'">—</td>'+
+      '</tr>';
+  }
+  id('sched-body').innerHTML=rows;
+  runSchedule();
+}
+
+function runSchedule(){
+  var kc=ST.kc, awcM=ST.awcM, madMM=ST.madMM;
+  var fcM=ST.fcM, pwpM=ST.pwpM, area=ST.area, eff=ST.eff;
+  var maxApp_mm=m()?v('max-app'):v('max-app')*25.4;
+  var minInt=parseInt(id('min-int').value)||2;
+  var refill=v('refill-val');
+  var fd=m()?1:0.0393701;
+  var startIdx=parseInt(id('start-day').value);
+
+  // RAW = (FC - PWP) - MAD  (all in mm within root zone)
+  var rawM = awcM - madMM;
+
+  // Initialise depletion from current SM entered in Management tab
+  var initSM = getActualSM_mm();
+  var dr = Math.min(awcM, Math.max(0, fcM - initSM));
+
+  var lastIrr=-99;
+  var totEtc=0,totIrr=0,totRain=0;
+  var smArr=[],etcArr=[],irrArr=[],rainArr=[];
+
+  for(var i=0;i<7;i++){
+    var et0D=parseFloat(id('se0-'+i).value)||0;
+    var rainD=parseFloat(id('srn-'+i).value)||0;
+    var et0mm=m()?et0D:et0D*25.4;
+    var rain_mm=m()?rainD:rainD*25.4;
+    var etc_mm=et0mm*kc;
+    var net_mm=Math.max(0,etc_mm-rain_mm);
+    // On first day show SM BEFORE daily depletion (= current SM); then deplete
+    var smMM = Math.max(0, fcM - dr);
+    dr=Math.min(awcM,Math.max(0,dr+net_mm));
+
+    var awcPct=awcM>0?Math.min(100,Math.max(0,(smMM-pwpM)/awcM*100)):0;
+    // % RAW: how full is the RAW reservoir (between MAD threshold and FC)
+    // RAW zone sits between (FC - RAW) = MAD threshold and FC
+    var madThreshMM = fcM - rawM;  // = pwpM + madMM
+    var rawPct=rawM>0?Math.min(100,Math.max(0,(smMM-madThreshMM)/rawM*100)):0;
+
+    var needsIrr=dr>=madMM&&(i-lastIrr)>=minInt;
+    var irrD=0;
+    if(needsIrr){
+      irrD=Math.min(maxApp_mm,awcM*(refill/100)-awcM+dr);
+      irrD=Math.max(0,irrD);
+      dr=Math.max(0,dr-irrD);
+      lastIrr=i;
+      totIrr+=irrD;
+    }
+    totEtc+=etc_mm; totRain+=rain_mm;
+    smArr.push(parseFloat((smMM*fd).toFixed(1)));
+    etcArr.push(parseFloat((etc_mm*fd).toFixed(2)));
+    irrArr.push(parseFloat((irrD*fd).toFixed(1)));
+    rainArr.push(parseFloat((rain_mm*fd).toFixed(1)));
+
+    var rawCls=rawPct<20?'badge badge-r':rawPct<50?'badge badge-a':'badge badge-g';
+    var awcCls=awcPct<20?'badge badge-r':awcPct<50?'badge badge-a':'badge badge-g';
+    id('etc-'+i).textContent=(etc_mm*fd).toFixed(1);
+    id('ssm-'+i).textContent=(smMM*fd).toFixed(1);
+    id('raw-'+i).innerHTML='<span class="'+rawCls+'">'+rawPct.toFixed(0)+'%</span>';
+    id('awc-'+i).innerHTML='<span class="'+awcCls+'">'+awcPct.toFixed(0)+'%</span>';
+    id('irr-'+i).innerHTML=needsIrr?'<span class="badge badge-b">Irrigate</span>':'<span class="badge badge-n">Skip</span>';
+    id('dep-'+i).textContent=irrD>0?(irrD*fd).toFixed(1):'—';
+  }
+
+  var wVol=(totIrr/(eff/100))*area*10;
+  id('sched-metrics').innerHTML=
+    '<div class="metric-cell"><div class="mc-label">Weekly ETc</div><div class="mc-val">'+(totEtc*fd).toFixed(1)+' <span class="mc-unit">'+(m()?'mm':'in')+'</span></div></div>'+
+    '<div class="metric-cell"><div class="mc-label">Total rainfall</div><div class="mc-val">'+(totRain*fd).toFixed(1)+' <span class="mc-unit">'+(m()?'mm':'in')+'</span></div></div>'+
+    '<div class="metric-cell"><div class="mc-label">Net irrigation</div><div class="mc-val">'+(totIrr*fd).toFixed(1)+' <span class="mc-unit">'+(m()?'mm':'in')+'</span></div></div>'+
+    '<div class="metric-cell"><div class="mc-label">Gross volume</div><div class="mc-val">'+(m()?wVol.toFixed(0):Math.round(m32gal(wVol)).toLocaleString())+' <span class="mc-unit">'+(m()?'m³':'gal')+'</span></div></div>';
+
+  var labels=[];
+  for(var j=0;j<7;j++) labels.push(ALL_DAYS[(startIdx+j)%7].slice(0,3));
+
+  // ── Fig 1: ETc line + Rainfall & Irrigation columns ──
+  if(charts.week1) charts.week1.destroy();
+  charts.week1=new Chart(id('weekChart1'),{
+    type:'bar',
+    data:{labels:labels,datasets:[
+      {type:'bar', label:'Rainfall',   data:rainArr,backgroundColor:'#BBDEFB',borderWidth:0,order:2},
+      {type:'bar', label:'Irrigation', data:irrArr, backgroundColor:'#2D6A4F',borderWidth:0,order:1},
+      {type:'line',label:'ETc',        data:etcArr, borderColor:'#E53935',borderDash:[5,4],borderWidth:2.5,pointRadius:4,pointBackgroundColor:'#E53935',fill:false,tension:0.3,order:0}
+    ]},
+    options:{responsive:true,maintainAspectRatio:false,
+      plugins:{legend:{display:false},tooltip:{callbacks:{label:function(ctx){return ctx.dataset.label+': '+ctx.parsed.y.toFixed(1)+(m()?'mm':'in');}}}},
+      scales:{
+        x:{grid:{display:false},ticks:{font:{size:12}}},
+        y:{grid:{color:'rgba(0,0,0,0.04)'},ticks:{font:{size:10},callback:function(vv){return vv+(m()?'mm':'in');}},beginAtZero:true,
+           title:{display:true,text:'ETc / Rain / Irr ('+(m()?'mm':'in')+')',font:{size:10}}}
+      }
+    }
+  });
+
+  // ── Fig 2: Soil moisture with FC-MAD band (light blue) and MAD-PWP band (light red) ──
+  var fcDisp  = parseFloat((fcM  *fd).toFixed(1));
+  var pwpDisp = parseFloat((pwpM *fd).toFixed(1));
+  var madDisp = parseFloat(((fcM-rawM)*fd).toFixed(1)); // MAD threshold = FC - RAW
+  var y2min   = parseFloat((pwpM *fd*0.97).toFixed(1));
+  var y2max   = parseFloat((fcM  *fd*1.03).toFixed(1));
+
+  // Filled band FC→MAD (light blue)
+  var fcArr   = labels.map(function(){return fcDisp;});
+  var madArr  = labels.map(function(){return madDisp;});
+  var pwpArr  = labels.map(function(){return pwpDisp;});
+
+  if(charts.week2) charts.week2.destroy();
+  charts.week2=new Chart(id('weekChart2'),{
+    type:'line',
+    data:{labels:labels,datasets:[
+      // FC top boundary — fill down to MAD = light blue zone
+      {label:'FC',          data:fcArr,  borderColor:'rgba(187,222,251,0.6)',borderWidth:1,pointRadius:0,fill:'+1',backgroundColor:'rgba(187,222,251,0.40)',tension:0,order:4},
+      // MAD boundary — fill down to PWP = light red zone
+      {label:'MAD',         data:madArr, borderColor:'#F0B429',borderDash:[8,5],borderWidth:1.8,pointRadius:0,fill:'+1',backgroundColor:'rgba(239,154,154,0.30)',tension:0,order:3},
+      // PWP bottom boundary
+      {label:'PWP',         data:pwpArr, borderColor:'rgba(239,154,154,0.5)',borderWidth:1,pointRadius:0,fill:false,tension:0,order:2},
+      // SM line on top
+      {label:'Soil moisture',data:smArr, borderColor:'#1565C0',backgroundColor:'transparent',borderWidth:2.5,pointRadius:4,pointBackgroundColor:'#1565C0',fill:false,tension:0.3,order:0}
+    ]},
+    options:{responsive:true,maintainAspectRatio:false,
+      plugins:{legend:{display:false},tooltip:{callbacks:{label:function(ctx){
+        if(ctx.dataset.label==='FC'||ctx.dataset.label==='MAD'||ctx.dataset.label==='PWP') return ctx.dataset.label+': '+ctx.parsed.y.toFixed(1)+(m()?'mm':'in');
+        return ctx.dataset.label+': '+ctx.parsed.y.toFixed(1)+(m()?'mm':'in');
+      }}}},
+      scales:{
+        x:{grid:{display:false},ticks:{font:{size:12}}},
+        y:{min:y2min,max:y2max,grid:{color:'rgba(0,0,0,0.04)'},
+           ticks:{font:{size:10},callback:function(vv){return vv.toFixed(0)+(m()?'mm':'in');}},
+           title:{display:true,text:'Soil moisture ('+(m()?'mm':'in')+')',font:{size:10}}}
+      }
+    }
+  });
+}
+
+// ══════════════════════════════════════════
+//  CROP LIBRARY
+// ══════════════════════════════════════════
+function buildCropTable(){
+  var rows='';
+  Object.keys(CROPS).forEach(function(k){
+    var c=CROPS[k];
+    rows+='<tr><td><strong>'+c.n+'</strong></td><td>'+c.ini.toFixed(2)+'</td><td>'+c.mid.toFixed(2)+'</td><td>'+c.late.toFixed(2)+'</td><td>'+c.h+'</td><td>'+c.rz+'</td><td>'+c.mad+'%</td></tr>';
+  });
+  id('crop-tbl').innerHTML=rows;
+}
+
+function buildCanopyChart(){
+  var crop=id('crop-sel').value, stage=id('stage-sel').value;
+  var kcTab=getKcTab(crop,stage);
+  var pts=[],adjV=[],tabV=[];
+  for(var i=0;i<=20;i++){
+    pts.push(i*5);
+    adjV.push(parseFloat(kcCanopy(kcTab,i*5).toFixed(3)));
+    tabV.push(kcTab);
+  }
+  if(charts.canopy) charts.canopy.destroy();
+  charts.canopy=new Chart(id('canopyChart'),{
+    type:'line',
+    data:{labels:pts,datasets:[
+      {label:'Adjusted Kc',  data:adjV,borderColor:'#1565C0',backgroundColor:'rgba(21,101,192,0.07)',borderWidth:2,pointRadius:2,fill:true,tension:0.3},
+      {label:'Tabulated Kc',data:tabV,borderColor:'#F0B429',borderDash:[5,4],borderWidth:1.5,pointRadius:0,fill:false}
+    ]},
+    options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false}},
+      scales:{x:{title:{display:true,text:'Canopy cover (%)',font:{size:11}},ticks:{font:{size:11}}},
+              y:{title:{display:true,text:'Kc',font:{size:11}},ticks:{font:{size:11}},beginAtZero:true}}}
+  });
+}
+
+// ══════════════════════════════════════════
+//  INIT
+// ══════════════════════════════════════════
+function init(){
+  // Tab navigation
+  document.getElementById('main-tabs').addEventListener('click',function(e){
+    var btn=e.target.closest('.tab'); if(!btn) return;
+    var name=btn.getAttribute('data-tab');
+    document.querySelectorAll('.tab').forEach(function(t){t.classList.remove('active');});
+    document.querySelectorAll('.panel').forEach(function(p){p.classList.remove('active');});
+    btn.classList.add('active');
+    id('tab-'+name).classList.add('active');
+    if(name==='soil')  {rebuildSoilChart();updateSoilMetrics();buildSoilRef();}
+    if(name==='mgmt')  {updateMgmtPanel();}
+    if(name==='sched') {buildScheduleInputs();}
+    if(name==='crops') {buildCropTable();buildCanopyChart();}
+  });
+
+  // Recalculate schedule
+  id('recalc-btn').addEventListener('click',runSchedule);
+  id('start-day').addEventListener('change',buildScheduleInputs);
+
+  // Soil
+  id('soil-type').addEventListener('change',loadSoil);
+  id('s-fc').addEventListener('input',function(){updateSoilMetrics();rebuildSoilChart();calcAll();});
+  id('s-pwp').addEventListener('input',function(){updateSoilMetrics();rebuildSoilChart();calcAll();});
+  id('s-rz').addEventListener('input',function(){updateSoilMetrics();rebuildSoilChart();calcAll();});
+
+  // System / eff
+  id('sys-type').addEventListener('change',loadSystem);
+  id('mgmt-eff').addEventListener('change',function(){syncEff('mgmt');});
+
+  // SM mode
+  id('sm-mode').addEventListener('change',function(){updateSMHint();updateMgmtPanel();});
+  id('sm-val').addEventListener('input',function(){updateMgmtPanel();});
+
+  // Sliders
+  id('canopy').addEventListener('input',function(){id('canopy-out').textContent=this.value+'%';calcAll();});
+  id('rainfall').addEventListener('input',function(){id('rain-out').textContent=parseFloat(this.value).toFixed(1);calcAll();});
+
+  // Editable Kc inputs
+  ['kc-edit-ini','kc-edit-mid','kc-edit-late','kc-custom-ini','kc-custom-mid','kc-custom-late'].forEach(function(sid){
+    id(sid).addEventListener('change',calcAll);
+  });
+
+  // Calc inputs
+  ['et-method','tmax','tmin','wind','rh','solar','elev','lat','doy',
+   'et0-manual','stage-sel','area','eff',
+   'mad-val','refill-val','max-app','min-int'].forEach(function(sid){
+    var el=id(sid); if(el) el.addEventListener('change',calcAll);
+  });
+
+  // Crop selection — load Kc values then recalc
+  id('crop-sel').addEventListener('change',function(){loadCropKc();calcAll();});
+
+  buildSoilRef();
+  buildCropTable();
+  loadSoil();
+  loadSystem();
+  loadCropKc();
+  updateLabels();
+  updateSMHint();
+  calcAll();
+}
+
+init();
+</script>
+</body>
+</html>
